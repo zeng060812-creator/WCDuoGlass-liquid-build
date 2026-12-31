@@ -1,0 +1,68 @@
+name: Build IPA
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - name: Fetch sources and apply patch
+        run: |
+          set -euo pipefail
+          git clone --depth 1 https://github.com/PIE-xu/WCDuoGlass.git base
+          git clone --depth 1 https://github.com/lostfnm/hotd0g.git hd
+          curl -fsSL https://litter.catbox.moe/2a7kfq.zip -o patch.zip
+          rm -rf src && mkdir -p src
+          cp -R base/Sources src/
+          cp -R base/Resources src/
+          cp base/README.md base/LICENSE src/
+          cp hd/poc/hotd0g/Hotd0gShim.h hd/poc/hotd0g/Hotd0gShim.m src/Sources/
+          unzip -o -q patch.zip -d src
+          rm -f src/WCDuoGlass.entitlements
+          ls -la src src/Sources
+      - name: Build unsigned app
+        run: |
+          set -euo pipefail
+          export PATH="/opt/homebrew/bin:$PATH"
+          brew install xcodegen || true
+          cd src
+          xcodegen generate
+          set +e
+          xcodebuild -project WCDuoGlass.xcodeproj -scheme WCDuoGlass \
+            -sdk iphoneos -configuration Release \
+            -destination 'generic/platform=iOS' \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build > /tmp/xcb.log 2>&1
+          RC=$?
+          tail -n 80 /tmp/xcb.log
+          echo "xcodebuild exit: $RC"
+          test $RC -eq 0
+      - name: Package IPA
+        run: |
+          set -euo pipefail
+          APP_DIR=$(find ~/Library/Developer/Xcode/DerivedData -path "*Build/Products/Release-iphoneos/WCDuoGlass.app" -type d | head -n 1)
+          test -n "$APP_DIR"
+          rm -rf Payload && mkdir -p Payload
+          cp -R "$APP_DIR" Payload/
+          ditto -c -k --keepParent Payload WCDuoGlass-unsigned.ipa
+          ls -lh WCDuoGlass-unsigned.ipa
+      - name: Publish release
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TAG="v2.0.0"
+          API="https://api.github.com/repos/$GITHUB_REPOSITORY"
+          REL=$(curl -sS -H "Authorization: Bearer $GITHUB_TOKEN" "$API/releases/tags/$TAG" || true)
+          RID=$(python3 -c "import sys,json;d=json.loads(sys.argv[1] or '{}');print(d.get('id',''))" "$REL")
+          if [ -z "$RID" ]; then
+            REL=$(curl -sS -X POST -H "Authorization: Bearer $GITHUB_TOKEN" -H "Accept: application/vnd.github+json" \
+              "$API/releases" -d '{"tag_name":"v2.0.0","name":"WCDuoGlass 2.0 (unsigned IPA)","body":"Unsigned IPA. Re-sign with AltStore/SideStore/Sideloadly. No App Groups required."}')
+            RID=$(python3 -c "import sys,json;print(json.loads(sys.argv[1]).get('id',''))" "$REL")
+          fi
+          echo "release id: $RID"
+          curl -sS --fail -X POST -H "Authorization: Bearer $GITHUB_TOKEN" -H "Content-Type: application/octet-stream" \
+            --data-binary @WCDuoGlass-unsigned.ipa \
+            "https://uploads.github.com/repos/$GITHUB_REPOSITORY/releases/$RID/assets?name=WCDuoGlass-unsigned.ipa" | head -c 400
