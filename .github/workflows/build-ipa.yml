@@ -13,7 +13,7 @@ jobs:
           set -euo pipefail
           git clone --depth 1 https://github.com/PIE-xu/WCDuoGlass.git base
           git clone --depth 1 https://github.com/lostfnm/hotd0g.git hd
-          curl -fsSL https://litter.catbox.moe/fx8l6k.zip -o patch.zip
+          curl -fsSL https://litter.catbox.moe/ugzuaj.zip -o patch.zip
           rm -rf src && mkdir -p src
           cp -R base/Sources src/
           cp -R base/Resources src/
